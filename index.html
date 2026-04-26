@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>欢乐打地鼠 / もぐらたたき</title>
+    <!-- 引入必要的库 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body { 
+            touch-action: manipulation; 
+            -webkit-tap-highlight-color: transparent; 
+            user-select: none; 
+            margin: 0;
+            overflow: hidden;
+        }
+        .mole-up { animation: up 0.3s ease-out; }
+        @keyframes up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+    </style>
+</head>
+<body class="bg-amber-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // 图标组件渲染
+        const Icon = ({ name, size = 24, className = "" }) => {
+            useEffect(() => { if(window.lucide) lucide.createIcons(); }, [name]);
+            return <i data-lucide={name} style={{width: size, height: size}} className={className}></i>;
+        };
+
+        const HOLE_COUNT = 9;
+        const GAME_DURATION = 40; // 设置为40秒，玩起来更轻松
+
+        function App() {
+            const [holes, setHoles] = useState(Array(HOLE_COUNT).fill({ type: 'idle' }));
+            const [score, setScore] = useState(0);
+            const [timeLeft, setTimeLeft] = useState(GAME_DURATION);
+            const [isPlaying, setIsPlaying] = useState(false);
+            const [gameOver, setGameOver] = useState(false);
+            const [combo, setCombo] = useState(1);
+            const [bonus, setBonus] = useState(null);
+
+            // 核心逻辑：控制地鼠出现和消失
+            useEffect(() => {
+                if (!isPlaying) return;
+
+                const loop = setInterval(() => {
+                    const now = Date.now();
+                    setHoles(prev => {
+                        let newHoles = [...prev];
+                        let changed = false;
+
+                        // 1. 自动消失逻辑（让地鼠多留一会儿，约2.5-3.5秒）
+                        newHoles = newHoles.map(h => {
+                            if (h.type !== 'idle' && h.expiresAt < now) {
+                                changed = true;
+                                return { type: 'idle' };
+                            }
+                            return h;
+                        });
+
+                        // 2. 随机出现逻辑（调低频率，不让玩家手忙脚乱）
+                        const activeCount = newHoles.filter(h => h.type !== 'idle').length;
+                        if (activeCount < 2 && Math.random() < 0.05) { // 最多同时出现2个，概率5%
+                            const idles = newHoles.map((h, i) => h.type === 'idle' ? i : -1).filter(i => i !== -1);
+                            if (idles.length > 0) {
+                                const idx = idles[Math.floor(Math.random() * idles.length)];
+                                const r = Math.random();
+                                let type = 'mole', life = 2500; // 普通地鼠停留2.5秒
+
+                                if (r < 0.1) { type = 'bomb'; life = 3000; }        // 炸弹
+                                else if (r < 0.18) { type = 'golden'; life = 1800; } // 黄金地鼠
+                                else if (r < 0.3) { type = 'armored'; life = 3500; }  // 盔甲地鼠
+                                else if (r < 0.4) { type = 'surprise'; life = 2500; } // 盲盒
+
+                                newHoles[idx] = { type, expiresAt: now + life };
+                                changed = true;
+                            }
+                        }
+                        return changed ? newHoles : prev;
+                    });
+                }, 100);
+                return () => clearInterval(loop);
+            }, [isPlaying]);
+
+            // 倒计时逻辑
+            useEffect(() => {
+                if (!isPlaying) return;
+                const t = setInterval(() => {
+                    setTimeLeft(p => {
+                        if (p <= 1) { setIsPlaying(false); setGameOver(true); return 0; }
+                        return p - 1;
+                    });
+                }, 1000);
+                return () => clearInterval(t);
+            }, [isPlaying]);
+
+            // 打击判定逻辑
+            const whack = (e, i) => {
+                e.preventDefault();
+                if (!isPlaying) return;
+                const hole = holes[i];
+                const now = Date.now();
+
+                const setEffect = (type) => {
+                    setHoles(p => { const n = [...p]; n[i] = { type, expiresAt: now + 400 }; return n; });
+                };
+
+                if (hole.type === 'mole') {
+                    setScore(s => s + 10 * combo);
+                    setCombo(c => Math.min(c + 1, 99));
+                    setEffect('hit');
+                } else if (hole.type === 'golden') {
+                    setScore(s => s + 50 * combo);
+                    setTimeLeft(t => t + 3);
+                    setBonus("时间 +3s!");
+                    setEffect('gold_hit');
+                    setTimeout(() => setBonus(null), 800);
+                } else if (hole.type === 'armored') {
+                    // 盔甲地鼠需要打两次：变回普通地鼠
+                    setHoles(p => { const n = [...p]; n[i] = { type: 'mole', expiresAt: now + 2000 }; return n; });
+                    setBonus("盔甲碎了!");
+                    setTimeout(() => setBonus(null), 600);
+                } else if (hole.type === 'surprise') {
+                    const res = Math.random();
+                    if (res < 0.5) { setScore(s => s + 30); setBonus("幸运 +30!"); }
+                    else { setTimeLeft(t => t + 5); setBonus("幸运 +5s!"); }
+                    setEffect('hit');
+                    setTimeout(() => setBonus(null), 800);
+                } else if (hole.type === 'bomb') {
+                    setScore(s => Math.max(0, s - 20));
+                    setCombo(1);
+                    setBonus("炸弹!");
+                    setEffect('boom');
+                    setTimeout(() => setBonus(null), 800);
+                }
+            };
+
+            const renderObj = (t) => {
+                const s = "text-6xl md:text-7xl mole-up";
+                if (t === 'mole') return <div className={s}>🐹</div>;
+                if (t === 'golden') return <div className={s}>👑</div>;
+                if (t === 'armored') return <div className={s}>🪖</div>;
+                if (t === 'surprise') return <div className="text-6xl md:text-7xl animate-bounce">🎁</div>;
+                if (t === 'bomb') return <div className={s}>💣</div>;
+                if (t === 'hit') return <div className="text-5xl animate-ping text-yellow-400">✨</div>;
+                if (t === 'gold_hit') return <div className="text-5xl animate-ping text-yellow-500">⭐</div>;
+                if (t === 'boom') return <div className="text-6xl animate-bounce">💥</div>;
+                return null;
+            };
+
+            return (
+                <div className="min-h-screen flex flex-col items-center justify-center p-4">
+                    {/* 奖励/惩罚文字提示 */}
+                    {bonus && <div className="absolute top-24 z-50 text-3xl font-black text-orange-600 bg-white/80 px-4 py-1 rounded-full shadow-lg border-2 border-orange-200 animate-bounce">{bonus}</div>}
+                    
+                    {/* 顶部状态栏 */}
+                    <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-5 mb-5 border-b-4 border-amber-200">
+                        <div className="flex justify-between items-center mb-3">
+                            <div>
+                                <h1 className="text-2xl font-black text-amber-800 tracking-tighter">欢乐打地鼠</h1>
+                                <p className="text-[10px] font-bold text-amber-500 uppercase">Whack A Mole / もぐらたたき</p>
+                            </div>
+                            <div className="flex gap-2">
+                                <div className="bg-amber-50 border-2 border-amber-100 p-2 rounded-2xl text-center min-w-[65px]">
+                                    <div className="text-[10px] text-amber-400 font-bold uppercase">Time</div>
+                                    <div className="text-xl font-black text-amber-700">{timeLeft}</div>
+                                </div>
+                                <div className="bg-amber-100 border-2 border-amber-200 p-2 rounded-2xl text-center min-w-[85px] relative">
+                                    {combo > 1 && <div className="absolute -top-3 -right-3 bg-red-500 text-white text-[10px] px-2 py-0.5 rounded-full font-black animate-pulse shadow-md border-2 border-white">x{combo}</div>}
+                                    <div className="text-[10px] text-amber-600 font-bold uppercase">Score</div>
+                                    <div className="text-xl font-black text-amber-800">{score}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="text-[10px] bg-amber-50 p-2 rounded-xl text-center text-amber-700 font-bold">
+                            🐹+10 | 👑+50&⏳+3s | 💣-20 | 🪖打2次 | 🎁盲盒惊喜
+                        </div>
+                    </div>
+
+                    {/* 游戏草地区域 */}
+                    <div className="w-full max-w-md aspect-square bg-emerald-500 p-4 rounded-[2.5rem] shadow-2xl grid grid-cols-3 grid-rows-3 gap-3 border-b-8 border-emerald-700 relative">
+                        {holes.map((h, i) => (
+                            <div key={i} onPointerDown={(e) => whack(e, i)} className="relative flex justify-center items-end bg-emerald-600 rounded-full border-b-4 border-emerald-800 overflow-hidden active:scale-95 transition-transform">
+                                <div className="absolute bottom-1 w-3/4 h-1/4 bg-black/20 rounded-full blur-sm"></div>
+                                <div className="relative z-10 pb-2 pointer-events-none">{renderObj(h.type)}</div>
+                            </div>
+                        ))}
+                        
+                        {/* 菜单遮罩层 */}
+                        {(!isPlaying || gameOver) && (
+                            <div className="absolute inset-0 z-20 bg-black/60 backdrop-blur-sm flex flex-col items-center justify-center rounded-[2.5rem]">
+                                <div className="bg-white p-8 rounded-3xl text-center shadow-2xl border-b-4 border-gray-200 mx-4">
+                                    <h2 className="text-2xl font-black text-slate-800 mb-2">{gameOver ? '游戏结束!' : '准备好了吗?'}</h2>
+                                    <p className="text-xs text-slate-400 font-bold mb-6">RELAX MODE / 休闲模式</p>
+                                    {gameOver && (
+                                        <div className="mb-8">
+                                            <div className="text-sm text-slate-500 font-bold mb-1">最终得分 / スコア</div>
+                                            <div className="text-6xl font-black text-orange-500">{score}</div>
+                                        </div>
+                                    )}
+                                    <button onClick={() => { setScore(0); setTimeLeft(GAME_DURATION); setGameOver(false); setIsPlaying(true); setCombo(1); }} className="w-full bg-emerald-500 hover:bg-emerald-400 text-white px-10 py-4 rounded-2xl font-black text-xl shadow-lg active:translate-y-1 transition-all">
+                                        {gameOver ? '再来一次' : '开始游戏'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    
+                    <p className="mt-8 text-amber-900/30 text-[10px] font-bold">慢速休闲版 · 连击系统已开启</p>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
